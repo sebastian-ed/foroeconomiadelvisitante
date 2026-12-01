@@ -274,13 +274,16 @@
       </div>
       <div class="footer-bottom shell"><span>© ${new Date().getFullYear()} ${esc(s.shortName)}</span><div>${social.map(([name,url])=>`<a href="${attr(url)}" target="_blank" rel="noopener">${esc(name)}</a>`).join('')}<a href="privacidad.html">Privacidad</a><a href="condiciones.html">Condiciones de uso</a></div></div>`;
     $('#newsletterForm')?.addEventListener('submit', async e => {
-      e.preventDefault(); const email = new FormData(e.currentTarget).get('email')?.toString().trim(); const status = $('#newsletterStatus');
+      e.preventDefault(); const form = e.currentTarget; const email = new FormData(form).get('email')?.toString().trim(); const status = $('#newsletterStatus');
+      const button = form.querySelector('button[type="submit"]');
+      if (button.disabled) return;
       if (!email) return;
       if (!db.configured) { status.textContent = `La suscripción quedará operativa al conectar Supabase. Mientras tanto podés escribir a ${s.contactEmail}.`; return; }
       try {
+        button.disabled = true;
         status.textContent='Procesando…';
         await db.subscribeNewsletter(email,'','footer');
-        e.currentTarget.reset();
+        form.reset();
         status.textContent='Suscripción registrada correctamente.';
       } catch (err) {
         const code = err?.code || '';
@@ -288,6 +291,8 @@
           ? 'El servicio de suscripción está actualizándose. Intentá nuevamente en unos instantes.'
           : 'No se pudo registrar la suscripción. Intentá nuevamente.';
         console.error('[Newsletter footer]', err);
+      } finally {
+        button.disabled = false;
       }
     });
   }
@@ -603,7 +608,7 @@
     applySeo({title:e.seo_title||`${e.title} — ${state.site.shortName}`,description:e.seo_description||e.excerpt,image:e.featured_image||state.site.seo?.image,schema:{'@context':'https://schema.org','@type':'Event',name:e.title,description:e.seo_description||e.excerpt||'',startDate:e.starts_at||undefined,endDate:e.ends_at||undefined,eventAttendanceMode:e.mode?.toLowerCase().includes('virtual')?'https://schema.org/OnlineEventAttendanceMode':'https://schema.org/OfflineEventAttendanceMode',url:new URL(`actividad.html?slug=${encodeURIComponent(e.slug)}`,location.href).href,organizer:{'@type':'Organization',name:state.site.name,url:location.origin}}});
     $('#main').innerHTML = `<article class="event-page"><header class="article-header event-detail"><div class="shell article-head-grid"><div><div class="article-kicker"><span>${esc(e.event_type||'Actividad')}</span><time>${esc(fmtDate(e.starts_at,true))}</time></div><h1>${esc(e.title)}</h1><div class="article-excerpt excerpt-paragraphs">${excerptParagraphs(e.excerpt)}</div><div class="event-facts"><div><span>Fecha y hora</span><strong>${esc(e.starts_at?new Intl.DateTimeFormat('es-AR',{dateStyle:'long',timeStyle:'short'}).format(new Date(e.starts_at)):'A confirmar')}</strong></div><div><span>Modalidad / lugar</span><strong>${esc(e.location||e.mode||'A confirmar')}</strong></div></div></div>${e.featured_image?`<div class="article-image" style="background-image:url('${attr(e.featured_image)}')"></div>`:`<div class="article-cover-abstract"><img src="${attr(state.site.icon)}" alt=""><span>ENCUENTRO</span></div>`}</div></header><div class="shell article-layout"><aside><span>ACTIVIDAD</span><a href="#detalle">Detalle</a>${e.registration_enabled?'<a href="#inscripcion">Inscripción</a>':''}<a href="actividades.html">Volver a agenda</a></aside><div class="article-body" id="detalle">${sanitizeRichHtml(e.content_html||'')}${e.registration_enabled?`<div class="registration-box" id="inscripcion"><h2>Inscripción</h2><p>${esc(e.registration_note||'Completá tus datos para registrar tu interés en esta actividad.')}</p><form id="eventRegistration" class="public-form compact"><input type="hidden" name="event_id" value="${attr(e.id)}"><div class="form-row"><label>Nombre<input name="name" required></label><label>Email<input name="email" type="email" required></label></div><label>Organización<input name="organization"></label><button class="btn primary" type="submit">Registrarme</button><p class="form-status" id="eventStatus"></p></form></div>`:''}</div></div></article>`;
     $('#eventRegistration')?.addEventListener('submit', async ev=>{
-      ev.preventDefault(); const st=$('#eventStatus'); if(!db.configured){st.textContent='La inscripción quedará habilitada al conectar Supabase.';return;}try{st.textContent='Registrando…';await db.registerEvent(Object.fromEntries(new FormData(ev.currentTarget)));ev.currentTarget.reset();st.textContent='Inscripción registrada.';}catch(err){st.textContent='No se pudo registrar. Intentá nuevamente.';console.warn(err);}
+      ev.preventDefault(); const form = ev.currentTarget; const st=$('#eventStatus'); if(!db.configured){st.textContent='La inscripción quedará habilitada al conectar Supabase.';return;}try{st.textContent='Registrando…';await db.registerEvent(Object.fromEntries(new FormData(form)));form.reset();st.textContent='Inscripción registrada.';}catch(err){st.textContent='No se pudo registrar. Intentá nuevamente.';console.warn(err);}
     });
   }
 
