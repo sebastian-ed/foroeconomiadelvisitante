@@ -1,0 +1,13 @@
+begin;
+alter table public.newsletter_campaigns add column if not exists recipient_mode text not null default 'all' check (recipient_mode in ('all','selected','group','test'));
+alter table public.newsletter_campaigns add column if not exists recipient_ids uuid[] not null default '{}';
+alter table public.newsletter_campaigns add column if not exists test_email text;
+alter table public.newsletter_campaigns add column if not exists group_name text;
+alter table public.newsletter_campaigns add column if not exists audience_snapshot jsonb;
+create table if not exists public.newsletter_groups (id uuid primary key default gen_random_uuid(), name text not null unique, subscriber_ids uuid[] not null default '{}');
+alter table public.newsletter_groups enable row level security;
+drop policy if exists "Admin manage newsletter groups" on public.newsletter_groups;
+create policy "Admin manage newsletter groups" on public.newsletter_groups for all to authenticated using(public.foro_role()='admin') with check(public.foro_role()='admin');
+grant select,insert,update,delete on public.newsletter_groups to authenticated;
+commit;
+notify pgrst, 'reload schema';

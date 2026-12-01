@@ -111,3 +111,7 @@ Desde **CMS → Ajustes → Redes** podés cargar el Measurement ID de GA4, por 
 - Configurar SPF, DKIM y DMARC del dominio emisor antes de campañas masivas.
 - Revisar la política de privacidad antes del lanzamiento público.
 - Hacer un backup/export periódico de `posts`, `events`, `inquiries` y `newsletter_subscribers`.
+
+
+## V55
+Para actualizar las campañas con selección de audiencia, seguir obligatoriamente `CAMBIOS_V55.md`. La función anterior se desactiva y se sustituye por `send-newsletter-v55`.

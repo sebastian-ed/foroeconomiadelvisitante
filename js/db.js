@@ -197,12 +197,18 @@
       return data;
     },
 
-    async listSubscribers(limit = 1000) {
+    async listSubscribers() {
       if (!client) return [];
-      const { data, error } = await client.from('newsletter_subscribers').select('*').order('created_at',{ascending:false}).limit(limit);
-      if (error) throw error;
-      return data || [];
+      const rows=[];
+      for(let offset=0;;offset+=500){
+        const {data,error}=await client.from('newsletter_subscribers').select('*').order('id').range(offset,offset+499);
+        if(error) throw error;
+        rows.push(...data); if(data.length<500) return rows;
+      }
     },
+    async listNewsletterGroups(){ const {data,error}=await client.from('newsletter_groups').select('*').order('name'); if(error) throw error; return data; },
+    async saveNewsletterGroup(name,ids){const {error}=await client.from('newsletter_groups').upsert({name,subscriber_ids:ids},{onConflict:'name'});if(error)throw error;},
+    async listDeliveries(id){const rows=[];for(let i=0;;i+=500){const {data,error}=await client.from('newsletter_deliveries').select('email,status,error_message,sent_at').eq('campaign_id',id).order('id').range(i,i+499);if(error)throw error;rows.push(...data);if(data.length<500)return rows;}},
 
     async updateSubscriber(id, patch) {
       const { error } = await client.from('newsletter_subscribers').update(patch).eq('id',id);
@@ -225,10 +231,11 @@
       return data;
     },
 
-    async sendCampaign(campaignId) {
+    async sendCampaign(campaignId, expectedIds, expectedMode, expectedEmail, first) {
       if (!client) throw new Error('Supabase no está configurado');
-      const { data, error } = await client.functions.invoke('send-newsletter',{body:{campaignId}});
-      if (error) throw error;
+      const { data, error } = await client.functions.invoke('send-newsletter-v55',{body:{campaignId,expectedIds,expectedMode,expectedEmail,first,protocol:55}});
+      if (error) { const detail=await error.context?.json?.().catch(()=>null); throw new Error(detail?.error||error.message); }
+      if(data?.protocol!==55) throw new Error('Función V55 no confirmada; revisar historial antes de reintentar');
       return data;
     },
 
