@@ -277,8 +277,18 @@
       e.preventDefault(); const email = new FormData(e.currentTarget).get('email')?.toString().trim(); const status = $('#newsletterStatus');
       if (!email) return;
       if (!db.configured) { status.textContent = `La suscripción quedará operativa al conectar Supabase. Mientras tanto podés escribir a ${s.contactEmail}.`; return; }
-      try { status.textContent='Procesando…'; await db.subscribeNewsletter(email,'','footer'); e.currentTarget.reset(); status.textContent='Suscripción registrada.'; }
-      catch (err) { status.textContent='No se pudo registrar. Intentá nuevamente.'; console.warn(err); }
+      try {
+        status.textContent='Procesando…';
+        await db.subscribeNewsletter(email,'','footer');
+        e.currentTarget.reset();
+        status.textContent='Suscripción registrada correctamente.';
+      } catch (err) {
+        const code = err?.code || '';
+        status.textContent = code === 'PGRST202'
+          ? 'El servicio de suscripción está actualizándose. Intentá nuevamente en unos instantes.'
+          : 'No se pudo registrar la suscripción. Intentá nuevamente.';
+        console.error('[Newsletter footer]', err);
+      }
     });
   }
 
@@ -623,7 +633,10 @@
         status.textContent='Procesando…';
         await db.unsubscribeNewsletter(email);
         status.textContent='Solicitud procesada. Si el correo estaba suscripto, quedó dado de baja.';
-      } catch (err) { status.textContent='No se pudo procesar la baja. Intentá nuevamente.'; console.warn(err); }
+      } catch (err) {
+        status.textContent='No se pudo procesar la baja. Intentá nuevamente.';
+        console.error('[Newsletter baja]', err);
+      }
     });
   }
 

@@ -161,15 +161,39 @@
 
     async subscribeNewsletter(email, name = '', source = 'website') {
       if (!client) throw new Error('Supabase no está configurado');
-      const { data, error } = await client.rpc('subscribe_to_newsletter',{p_email:email,p_name:name,p_source:source});
-      if (error) throw error;
+      const normalizedEmail = String(email || '').trim().toLowerCase();
+      if (!normalizedEmail) throw new Error('Ingresá un email válido');
+      const { data, error } = await client.rpc('subscribe_to_newsletter',{
+        p_email: normalizedEmail,
+        p_name: String(name || '').trim(),
+        p_source: String(source || 'website').trim() || 'website'
+      });
+      if (error) {
+        console.error('[Newsletter] Falló subscribe_to_newsletter', {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+          hint: error.hint
+        });
+        throw error;
+      }
       return data;
     },
 
     async unsubscribeNewsletter(email) {
       if (!client) throw new Error('Supabase no está configurado');
-      const { data, error } = await client.rpc('unsubscribe_from_newsletter',{p_email:email});
-      if (error) throw error;
+      const normalizedEmail = String(email || '').trim().toLowerCase();
+      if (!normalizedEmail) throw new Error('Ingresá un email válido');
+      const { data, error } = await client.rpc('unsubscribe_from_newsletter',{p_email:normalizedEmail});
+      if (error) {
+        console.error('[Newsletter] Falló unsubscribe_from_newsletter', {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+          hint: error.hint
+        });
+        throw error;
+      }
       return data;
     },
 

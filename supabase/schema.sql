@@ -197,7 +197,7 @@ create or replace function public.subscribe_to_newsletter(
 returns uuid
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_id uuid;
@@ -226,7 +226,7 @@ create or replace function public.unsubscribe_from_newsletter(p_email text)
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_count integer;
