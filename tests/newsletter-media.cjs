@@ -1,0 +1,7 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),cp=require('node:child_process');
+const ts=require(require('node:path').join(cp.execSync('npm root -g').toString().trim(),'typescript'));
+const src=fs.readFileSync('supabase/functions/send-newsletter-v55/index.ts','utf8');
+const helper=src.slice(src.indexOf('const esc='),src.indexOf('const same='));
+const ctx={URL};vm.createContext(ctx);vm.runInContext(ts.transpileModule(helper,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
+const input='<figure data-youtube="dQw4w9WgXcQ"><iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&controls=1"></iframe></figure><video src="https://example.org/video.mp4" poster="https://example.org/cover.jpg"></video><img src="https://example.org/foto.jpg" alt="Foto"><video><source src="https://example.org/other.mp4"></video>';
+const result=ctx.emailMedia(input);assert.match(result,/https:\/\/www.youtube.com\/watch\?v=dQw4w9WgXcQ/);assert.match(result,/https:\/\/i.ytimg.com\/vi\/dQw4w9WgXcQ\/hqdefault.jpg/);for(const f of ['video.mp4','cover.jpg','foto.jpg','other.mp4'])assert.ok(result.includes(f));assert.doesNotMatch(result,/<(?:iframe|video)\b/);assert.ok(ctx.plainText(result).includes('https://www.youtube.com/watch?v=dQw4w9WgXcQ'));assert.equal(ctx.emailMedia('<iframe src="javascript:alert(1)"></iframe>'),'');console.log('OK: miniatura YouTube, enlaces de videos propios, poster, imágenes HTTPS, texto plano y rechazo de URL insegura');

@@ -23,7 +23,7 @@ function doPost(e) {
     // Reservar antes de enviar: si hay un corte, no duplicar automáticamente.
     p.setProperty(key,'pending');
     try {
-      MailApp.sendEmail({to:b.to,subject:b.subject,body:b.html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim()||'Boletín del Foro',htmlBody:b.html,name:'Foro Economía del Visitante'});
+      MailApp.sendEmail({to:b.to,subject:b.subject,body:(typeof b.text==='string'&&b.text.trim()?b.text:b.html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim())||'Boletín del Foro',htmlBody:b.html,name:'Foro Economía del Visitante'});
       p.setProperty(key,'sent');
       return respuesta_({ok:true,id:b.id});
     } catch (_) { return respuesta_({ok:false,error:'Envío incierto: revisar Gmail y ejecuciones antes de reenviar'}); }
