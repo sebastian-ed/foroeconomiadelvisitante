@@ -1,3 +1,5 @@
+> **V56:** para newsletter, seguir `INSTALAR_GMAIL.md` en lugar de la configuración antigua de Resend. Las notificaciones de contacto mantienen su configuración anterior.
+
 # Configuración de Supabase — foroeconomiadelvisitante
 
 ## 1. Crear el proyecto

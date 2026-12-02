@@ -1,3 +1,7 @@
+# Actualización V56: newsletter por Gmail
+
+Para configurar el envío sin Resend, seguir [INSTALAR_GMAIL.md](INSTALAR_GMAIL.md). Las instrucciones antiguas de Resend para newsletter quedan reemplazadas.
+
 # foroeconomiadelvisitante
 
 Sitio institucional + CMS para el **Foro para el Desarrollo de la Economía del Visitante**.

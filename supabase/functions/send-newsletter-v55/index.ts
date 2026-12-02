@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders } from '../_shared/cors.ts';
+const corsHeaders = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...corsHeaders,'Content-Type':'application/json'}});
 const delay=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const esc=(s:string)=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]||m));
@@ -9,7 +9,7 @@ Deno.serve(async req=>{
  if(req.method==='OPTIONS')return new Response('ok',{headers:corsHeaders});
  if(req.method!=='POST')return json({error:'Método inválido'},405);
  const url=Deno.env.get('SUPABASE_URL')!, key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, anon=Deno.env.get('SUPABASE_ANON_KEY')!;
- const resend=Deno.env.get('RESEND_API_KEY'),from=Deno.env.get('RESEND_FROM_EMAIL'),site=(Deno.env.get('PUBLIC_SITE_URL')||'').replace(/\/$/,'');
+ const gmailUrl=Deno.env.get('GMAIL_SCRIPT_URL'),gmailSecret=Deno.env.get('GMAIL_SCRIPT_SECRET'),site=(Deno.env.get('PUBLIC_SITE_URL')||'').replace(/\/$/,'');
  const admin=createClient(url,key,{auth:{persistSession:false}});
  let locked:string|null=null;
  try{
@@ -17,7 +17,7 @@ Deno.serve(async req=>{
  const {data:u,error:ue}=await auth.auth.getUser();if(ue||!u.user)return json({error:'No autorizado'},401);
  const {data:profile,error:pe}=await admin.from('cms_profiles').select('role,enabled').eq('user_id',u.user.id).single();if(pe||!profile?.enabled||profile.role!=='admin')return json({error:'Solo administradores activos'},403);
  const b=await req.json();if(b.protocol!==55||!b.campaignId||!Array.isArray(b.expectedIds))return json({error:'Solicitud V55 inválida'},400);
- if(!resend||!from)return json({error:'Falta configurar Resend'},500);
+ if(!gmailUrl||!gmailSecret||!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(gmailUrl))return json({error:'Falta configurar Gmail: GMAIL_SCRIPT_URL y GMAIL_SCRIPT_SECRET en Supabase'},500);
  const id=b.campaignId;
  const {data:c,error:ce}=await admin.from('newsletter_campaigns').select('*').eq('id',id).single();if(ce||!c)return json({error:'Campaña no encontrada'},404);
  if(!['draft','failed'].includes(c.status))return json({error:'Campaña ya enviada o en proceso'},409);
@@ -49,8 +49,9 @@ Deno.serve(async req=>{
      if(!live||live.status!=='active'||live.email!==sub.email||activeById.get(sub.id)!==sub.email){await record('failed','Suscripción inactiva o correo modificado; no enviado');continue;}
    }
    const html=`<div style="font-family:Arial,sans-serif;max-width:680px;margin:auto;color:#17354d"><div style="padding:16px 0;border-bottom:2px solid #063e76"><strong>Foro para el Desarrollo de la Economía del Visitante</strong></div>${c.preheader?`<p style="font-size:12px;color:#627487">${esc(c.preheader)}</p>`:''}<div style="font-size:16px;line-height:1.65">${c.html_content}</div><hr><p style="font-size:11px;color:#627487">${mode==='test'?'Mensaje de prueba.':`Recibís este mensaje porque te suscribiste al boletín del Foro. ${site?`<a href="${esc(site)}/newsletter.html?email=${encodeURIComponent(sub.email)}">Gestionar suscripción</a>`:'Para solicitar la baja podés responder este correo.'}`}</p></div>`;
-   let response:Response;try{response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${resend}`,'Content-Type':'application/json','Idempotency-Key':`foro/${id}/${sub.id||'test'}`},body:JSON.stringify({from,to:[sub.email],subject:c.subject,html}),signal:AbortSignal.timeout(8000)});}catch(e){await record('failed','Error de conexión con Resend; verificar proveedor antes de reintentar');continue;}
-   const payload=await response.json().catch(()=>({}));if(response.ok)await record('sent',null,payload.id||null);else await record('failed',JSON.stringify(payload).slice(0,1500)||`HTTP ${response.status}`);await delay(550);
+   let response:Response;try{response=await fetch(gmailUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:gmailSecret,id:`foro/${id}/${sub.id||'test'}`,to:sub.email,subject:c.subject,html}),signal:AbortSignal.timeout(10000),redirect:'follow'});}catch(e){await record('failed','Respuesta de Gmail incierta; el identificador evita reenvíos automáticos duplicados');continue;}
+   const payload=await response.json().catch(()=>({}));if(response.ok&&payload.ok===true)await record('sent',null,payload.id||null);else await record('failed',typeof payload.error==='string'?payload.error.slice(0,500):'Google Apps Script no devolvió una confirmación válida');await delay(100);
+
  }
  const sent=audience.filter(s=>done.get(s.email)==='sent').length,failed=audience.filter(s=>done.get(s.email)==='failed').length,more=sent+failed<audience.length;
  const {error:finish}=await admin.from('newsletter_campaigns').update({status:more?'failed':failed?'failed':'sent',sent_count:sent,error_count:failed,sent_at:more?null:new Date().toISOString()}).eq('id',id).eq('status','sending');if(finish)throw finish;locked=null;
