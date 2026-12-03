@@ -280,3 +280,11 @@ dialog.foro-nested-dialog .foro-media-picker-dialog{max-height:min(90dvh,900px);
 
 /* V55 · destinatarios */
 .nl-audience{background:#f0f6fa;border:1px solid #cbdde8;border-radius:8px;padding:14px;display:grid;gap:10px}.nl-audience [hidden]{display:none!important}.nl-tools{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.nl-recipients{max-height:220px;overflow:auto;background:white;border:1px solid #cbdde8;border-radius:6px}.nl-recipients label{display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid #e5edf2;cursor:pointer}.nl-recipients input{width:auto;flex:none}.nl-recipients span{overflow-wrap:anywhere}.nl-recipients small{display:block;color:#64748b}.nl-audience>small{color:#64748b}
+
+/* V58 · biblioteca reutilizable de autores */
+.foro-author-library-picker{margin:14px 0 16px;padding:14px;border:1px solid #b9d2df;border-radius:8px;background:#eef7fb}
+.foro-author-library-picker.compact{margin:0 0 4px;padding:10px 12px;background:#f0f7fa}
+.foro-author-library-picker .field{margin:0}
+.foro-author-library-picker select{width:100%;min-height:42px;background:#fff;border-color:#9ebdce;font-weight:600;color:#082f4f}
+.foro-author-library-status{display:block;margin-top:8px;color:#49677a;line-height:1.45}
+.foro-author-library-status.warning{color:#8a4b08;background:#fff5df;border:1px solid #efd19d;border-radius:6px;padding:8px 10px}

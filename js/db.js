@@ -98,6 +98,34 @@
       if (error) throw error;
     },
 
+    async listAuthorProfiles() {
+      if (!client) return [];
+      const { data, error } = await client.from('author_profiles').select('*').order('name',{ascending:true});
+      if (error) throw error;
+      return data || [];
+    },
+
+    async upsertAuthorProfiles(profiles = []) {
+      if (!client) throw new Error('Supabase no está configurado');
+      const rows = [...new Map((profiles || []).filter(x=>x?.name).map(profile=>{
+        const name = String(profile.name || '').trim().replace(/\s+/g,' ');
+        const name_key = String(profile.name_key || name).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ');
+        return [name_key, cleanRecord({
+          name, name_key,
+          role: String(profile.role || '').trim(),
+          bio_html: String(profile.bio_html || ''),
+          photo_url: String(profile.photo_url || '').trim(),
+          updated_by: profile.updated_by
+        })];
+      })).values()];
+      if (!rows.length) return [];
+      const userId = await currentUserId();
+      rows.forEach(row=>{ row.updated_by = userId; });
+      const { data, error } = await client.from('author_profiles').upsert(rows,{onConflict:'name_key'}).select();
+      if (error) throw error;
+      return data || [];
+    },
+
     async listEvents({ admin = false, limit = 100 } = {}) {
       if (!client) return null;
       let q = client.from('events').select('*').order('starts_at',{ascending:true,nullsFirst:false}).limit(limit);

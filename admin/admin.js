@@ -4,6 +4,9 @@
   let state = structuredClone(defaults);
   let dirty = false;
   let posts = [];
+  let authorProfiles = [];
+  let authorLibraryAvailable = true;
+  let authorLibraryMessage = '';
   let events = [];
   let mediaAssets = [];
   let inquiries = [];
@@ -27,6 +30,59 @@
   const clone = v=>structuredClone(v);
   const uid = p=>`${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`;
   const slugify = v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  const authorKey = v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ');
+  const authorProfileScore = p=>String(p?.bio_html||'').replace(/<[^>]*>/g,'').trim().length+(p?.photo_url?500:0)+(p?.role?120:0);
+  function mergeAuthorProfiles(...lists){
+    const map=new Map();
+    lists.flat().filter(Boolean).forEach(raw=>{
+      const name=String(raw.name||'').trim().replace(/\s+/g,' '),key=authorKey(raw.name_key||name);if(!name||!key)return;
+      const next={...raw,name,name_key:key,role:String(raw.role||'').trim(),bio_html:String(raw.bio_html||''),photo_url:String(raw.photo_url||'').trim()};
+      const prev=map.get(key);
+      if(!prev)map.set(key,next);
+      else if(authorProfileScore(next)>authorProfileScore(prev))map.set(key,{...prev,...next,id:prev.id||next.id});
+      else map.set(key,{...next,...prev,id:prev.id||next.id});
+    });
+    return [...map.values()].sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base'}));
+  }
+  function authorLibraryOptions(selectedName=''){
+    const selectedKey=authorKey(selectedName);
+    return `<option value="">Carga manual / autor nuevo</option>`+authorProfiles.map(a=>`<option value="${esc(a.name_key)}" ${a.name_key===selectedKey?'selected':''}>${esc(a.name)}</option>`).join('');
+  }
+  function cleanAuthorBioHtml(html=''){
+    const root=document.createElement('div');root.innerHTML=String(html||'');
+    root.querySelectorAll('script,style,iframe,object,form').forEach(el=>el.remove());
+    root.querySelectorAll('*').forEach(el=>[...el.attributes].forEach(a=>{if(/^on/i.test(a.name))el.removeAttribute(a.name)}));
+    return root.innerHTML;
+  }
+  function extractAuthorProfilesFromPosts(list=[]){
+    const recovered=[];
+    list.forEach(post=>{
+      const doc=new DOMParser().parseFromString(post.content_html||'','text/html');
+      [...doc.querySelectorAll('.foro-author-bio')].forEach((node,index)=>{
+        const name=node.querySelector('.foro-author-bio-name')?.textContent?.trim()||'';if(!name)return;
+        recovered.push({name,name_key:authorKey(name),role:node.querySelector('.foro-author-bio-role')?.textContent?.trim()||(index===0?String(post.author_role||'').trim():''),bio_html:node.querySelector('.foro-author-bio-text')?.innerHTML||'',photo_url:node.querySelector('.foro-author-bio-photo img')?.getAttribute('src')||''});
+      });
+    });
+    return mergeAuthorProfiles(recovered);
+  }
+  async function refreshAuthorLibraryFromPosts(list=[]){
+    const recovered=extractAuthorProfilesFromPosts(list);
+    authorProfiles=recovered;authorLibraryAvailable=true;authorLibraryMessage='';
+    try{
+      const remote=await db.listAuthorProfiles();
+      const remoteKeys=new Set((remote||[]).map(a=>authorKey(a.name_key||a.name)));
+      const missing=recovered.filter(a=>!remoteKeys.has(a.name_key));
+      let inserted=[];if(missing.length)inserted=await db.upsertAuthorProfiles(missing);
+      const authoritative=new Map(mergeAuthorProfiles(recovered).map(a=>[a.name_key,a]));
+      [...(remote||[]),...(inserted||[])].forEach(raw=>{const normalized=mergeAuthorProfiles([raw])[0];if(normalized)authoritative.set(normalized.name_key,normalized)});
+      authorProfiles=[...authoritative.values()].sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base'}));
+      authorLibraryMessage=`${authorProfiles.length} autor${authorProfiles.length===1?'':'es'} disponible${authorProfiles.length===1?'':'s'} para reutilizar.`;
+    }catch(e){
+      authorLibraryAvailable=false;
+      authorLibraryMessage='Se recuperaron autores desde los artículos, pero la biblioteca permanente requiere ejecutar migration_v58_author_library.sql en Supabase.';
+      console.warn('Biblioteca de autores no disponible:',e);
+    }
+  }
   const getPath=(obj,path)=>path.split('.').reduce((o,k)=>o?.[Number.isNaN(Number(k))?k:Number(k)],obj);
   function setPath(obj,path,value){const a=path.split('.');let cur=obj;a.slice(0,-1).forEach(k=>{const kk=Number.isNaN(Number(k))?k:Number(k);if(cur[kk]==null)cur[kk]={};cur=cur[kk]});const last=a.at(-1),lk=Number.isNaN(Number(last))?last:Number(last);cur[lk]=value}
   function migrateLegacyPalette(data) {
@@ -416,7 +472,7 @@
     $$('[data-edit-path]',$('[data-view-panel="settings"]')).forEach(el=>{if(['site.logo','site.icon','site.footerIcon','site.seo.image'].includes(el.dataset.editPath))el.setAttribute('list','siteMediaList');el.oninput=()=>{setPath(state,el.dataset.editPath,el.value);markDirty()}});
   }
 
-  async function loadPosts(){try{posts=await db.listPosts({admin:true,limit:500})||[];renderPosts();renderDashboard();pushPreview()}catch(e){toast('Error cargando publicaciones: '+e.message)}}
+  async function loadPosts(){try{posts=await db.listPosts({admin:true,limit:500})||[];await refreshAuthorLibraryFromPosts(posts);renderPosts();renderDashboard();pushPreview()}catch(e){toast('Error cargando publicaciones: '+e.message)}}
   function effectiveStatus(p){if(p.status==='published'&&p.published_at&&new Date(p.published_at)>new Date())return'scheduled';return p.status||'draft'}
   function renderPosts(){
     const q=($('#postSearch')?.value||'').toLowerCase();
@@ -674,6 +730,10 @@
     const bioCard=document.createElement('div');
     bioCard.className='editor-card foro-bio-editor';
     bioCard.innerHTML=`<h3>Biografía del autor · firma final</h3><p>Opcional. Se muestra al terminar el artículo; podés ocultarla sin borrar el texto.</p><label class="field check-field"><input type="checkbox" id="peBioVisible" ${bioVisible?'checked':''}><span>Mostrar biografía al final de esta publicación</span></label><label class="field"><span>Orden de esta biografía</span><select id="peBioOrder" class="foro-bio-order"></select></label><div class="foro-bio-toolbar"><button type="button" data-bio-cmd="bold" title="Negrita"><b>B</b></button><button type="button" data-bio-cmd="italic" title="Cursiva"><i>I</i></button><button type="button" data-bio-cmd="underline" title="Subrayado"><u>U</u></button><select id="peBioAlign" aria-label="Alineación"><option value="left">Izquierda</option><option value="center">Centrada</option><option value="right">Derecha</option></select><select id="peBioSize" aria-label="Tamaño"><option value="">Tamaño normal</option><option value="14">14 px</option><option value="16">16 px</option><option value="18">18 px</option><option value="20">20 px</option></select><button type="button" id="peBioClear">Eliminar texto</button></div><label for="peBioText" class="foro-bio-label">Escribí la biografía del autor</label><label class="field"><span>Nombre de esta biografía (opcional)</span><input id="peBioName" value="${esc(bioNameInitial)}" placeholder="Nombre del autor, para su ficha y firma automática"></label><div id="peBioText" class="foro-bio-input" contenteditable="true" role="textbox" aria-multiline="true" tabindex="0" aria-label="Biografía editable" data-placeholder="Breve presentación profesional del autor...">${bioInitial}</div><small>Podés seleccionar palabras para aplicar negrita, cursiva o subrayado. La previsualización se actualiza automáticamente.</small><div class="foro-bio-photo-controls"><h4>Foto del autor · opcional</h4><div class="foro-bio-photo-editor-grid"><div><label class="field check-field"><input type="checkbox" id="peBioPhotoVisible" ${bioImageUrl?'checked':''}><span>Mostrar foto en la biografía</span></label><div class="foro-featured-actions"><button type="button" class="btn ghost" id="peBioChoosePhoto">Elegir o subir foto</button><button type="button" class="btn ghost" id="peBioRemovePhoto">Quitar foto</button></div><label class="field"><span>Posición</span><select id="peBioPhotoSide"><option value="left" ${bioPhotoSide==='left'?'selected':''}>A la izquierda del texto</option><option value="right" ${bioPhotoSide==='right'?'selected':''}>A la derecha del texto</option></select></label><label class="field"><span>Tamaño</span><select id="peBioPhotoSize"><option value="normal" ${bioPhotoSize==='normal'?'selected':''}>Retrato compacto</option><option value="large" ${bioPhotoSize==='large'?'selected':''}>Retrato amplio</option></select></label></div><div><div class="foro-bio-photo-preview" id="peBioPhotoPreview"></div><small>Vista previa de la ficha; podés cambiar la foto y su disposición antes de guardar.</small></div></div><input id="peBioPhotoUrl" type="hidden" value="${esc(bioImageUrl)}"></div>`;
+    const primaryAuthorLibrary=document.createElement('div');
+    primaryAuthorLibrary.className='foro-author-library-picker';
+    primaryAuthorLibrary.innerHTML=`<label class="field"><span>Reutilizar autor guardado</span><select id="peBioSavedAuthor">${authorLibraryOptions(bioNameInitial)}</select></label><small class="foro-author-library-status ${authorLibraryAvailable?'':'warning'}">${esc(authorLibraryMessage||'Elegí una persona guardada para completar automáticamente nombre, biografía y fotografía.')}</small>`;
+    bioCard.insertBefore(primaryAuthorLibrary,bioCard.querySelector('.check-field'));
     const authorCard=$('#peAuthor')?.closest('.editor-card');
     (authorCard||excerptPanel).after(bioCard);
     // V40: autores adicionales; el formulario original permanece como autor principal.
@@ -688,10 +748,24 @@
     }
     function appendExtraAuthor(record={}){
       const card=document.createElement('div');card.className='foro-extra-author-editor';
-      card.innerHTML=`<div class="foro-additional-head"><strong>Autor adicional</strong><label class="field"><span>Posición</span><select class="extra-author-order foro-bio-order"></select></label><button type="button" class="btn ghost" data-remove-author>Quitar autor</button></div><label class="field"><span>Nombre de esta biografía (se usa en firma automática)</span><input type="text" class="extra-author-name" value="${esc(record.name||'')}"></label><label class="field"><span>Profesión / organización (opcional)</span><input type="text" class="extra-author-role" value="${esc(record.role||'')}"></label><label class="field check-field"><input type="checkbox" class="extra-author-visible" ${record.visible?'checked':''}><span>Mostrar biografía de esta persona</span></label><label class="field"><span>Biografía</span><div class="foro-bio-input extra-author-bio" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Trayectoria profesional (opcional)">${record.html||''}</div></label><div class="foro-featured-actions"><button class="btn ghost" type="button" data-extra-photo>Elegir o subir foto</button><button class="btn ghost" type="button" data-extra-remove-photo>Quitar foto</button></div><label class="field check-field"><input type="checkbox" class="extra-photo-visible" ${record.photoVisible?'checked':''}><span>Mostrar fotografía</span></label><div class="foro-extra-photo-preview"></div><input class="extra-photo-url" type="hidden" value="${esc(record.photo||'')}">`;
+      card.innerHTML=`<div class="foro-additional-head"><strong>Autor adicional</strong><label class="field"><span>Posición</span><select class="extra-author-order foro-bio-order"></select></label><button type="button" class="btn ghost" data-remove-author>Quitar autor</button></div><div class="foro-author-library-picker compact"><label class="field"><span>Reutilizar autor guardado</span><select class="extra-author-library-select">${authorLibraryOptions(record.name||'')}</select></label></div><label class="field"><span>Nombre de esta biografía (se usa en firma automática)</span><input type="text" class="extra-author-name" value="${esc(record.name||'')}"></label><label class="field"><span>Profesión / organización (opcional)</span><input type="text" class="extra-author-role" value="${esc(record.role||'')}"></label><label class="field check-field"><input type="checkbox" class="extra-author-visible" ${record.visible?'checked':''}><span>Mostrar biografía de esta persona</span></label><label class="field"><span>Biografía</span><div class="foro-bio-input extra-author-bio" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Trayectoria profesional (opcional)">${record.html||''}</div></label><div class="foro-featured-actions"><button class="btn ghost" type="button" data-extra-photo>Elegir o subir foto</button><button class="btn ghost" type="button" data-extra-remove-photo>Quitar foto</button></div><label class="field check-field"><input type="checkbox" class="extra-photo-visible" ${record.photoVisible?'checked':''}><span>Mostrar fotografía</span></label><div class="foro-extra-photo-preview"></div><input class="extra-photo-url" type="hidden" value="${esc(record.photo||'')}">`;
       extraHost.append(card);updateAuthorOrderControls();{const orderControl=card.querySelector('.extra-author-order');orderControl.value=String(record.order||document.querySelectorAll('#peExtraAuthors .foro-extra-author-editor').length+1);orderControl.dataset.previousPosition=orderControl.value;}
       const preview=card.querySelector('.foro-extra-photo-preview');
       const update=()=>{const url=card.querySelector('.extra-photo-url').value;preview.replaceChildren();if(url){const img=document.createElement('img');img.src=url;img.alt='Vista previa de la fotografía';preview.append(img)}else preview.textContent='Sin fotografía';renderLivePostPreview()};
+      const savedAuthorSelect=card.querySelector('.extra-author-library-select');
+      savedAuthorSelect.addEventListener('change',()=>{
+        if(!savedAuthorSelect.value)return;
+        const profile=authorProfiles.find(a=>a.name_key===savedAuthorSelect.value);if(!profile)return;
+        const used=[authorKey($('#peBioName')?.value),...extraAuthorRecords().filter(r=>r.name!==card.querySelector('.extra-author-name').value.trim()).map(r=>authorKey(r.name))];
+        if(used.includes(profile.name_key)){toast('Ese autor ya está agregado a esta publicación');savedAuthorSelect.value='';return;}
+        card.querySelector('.extra-author-name').value=profile.name||'';
+        card.querySelector('.extra-author-role').value=profile.role||'';
+        card.querySelector('.extra-author-bio').innerHTML=profile.bio_html||'';
+        card.querySelector('.extra-photo-url').value=profile.photo_url||'';
+        card.querySelector('.extra-photo-visible').checked=!!profile.photo_url;
+        card.querySelector('.extra-author-visible').checked=true;update();renderLivePostPreview();
+      });
+      card.querySelector('.extra-author-name').addEventListener('input',e=>{if(authorKey(e.target.value)!==savedAuthorSelect.value)savedAuthorSelect.value=''});
       card.querySelector('[data-remove-author]').onclick=()=>{card.remove();updateAuthorOrderControls();renderLivePostPreview()};
       card.querySelector('.extra-author-order').addEventListener('change',changeAuthorPosition);
       card.querySelector('[data-extra-photo]').onclick=()=>chooseRichMedia('image',url=>{card.querySelector('.extra-photo-url').value=url;card.querySelector('.extra-photo-visible').checked=true;update()});
@@ -740,6 +814,14 @@
     ['peBioPhotoVisible','peBioPhotoSide','peBioPhotoSize'].forEach(id=>$('#'+id).addEventListener('change',refreshBioPhotoPreview));
     $('#peBioText').addEventListener('input',()=>{const sample=photoPreview.querySelector('div');if(sample)sample.textContent=($('#peBioText').textContent||'').trim().slice(0,190)||'Aquí se verá la presentación del autor.'});
     refreshBioPhotoPreview();
+    $('#peBioSavedAuthor').addEventListener('change',e=>{
+      if(!e.target.value)return;
+      const profile=authorProfiles.find(a=>a.name_key===e.target.value);if(!profile)return;
+      const used=extraAuthorRecords().map(r=>authorKey(r.name));
+      if(used.includes(profile.name_key)){toast('Ese autor ya está agregado a esta publicación');e.target.value='';return;}
+      $('#peBioName').value=profile.name||'';$('#peRole').value=profile.role||'';$('#peBioText').innerHTML=profile.bio_html||'';$('#peBioPhotoUrl').value=profile.photo_url||'';$('#peBioPhotoVisible').checked=!!profile.photo_url;$('#peBioVisible').checked=true;refreshBioPhotoPreview();renderLivePostPreview();
+    });
+    $('#peBioName').addEventListener('input',e=>{if(authorKey(e.target.value)!==$('#peBioSavedAuthor').value)$('#peBioSavedAuthor').value=''});
     if(existingBio){const original=existingBio.querySelector('.foro-author-bio-text');if(original){$('#peBioText').style.textAlign=original.style.textAlign||'left';$('#peBioText').style.fontSize=original.style.fontSize||'';}}
 
     const oldFigure=new DOMParser().parseFromString(p.content_html||'','text/html').querySelector('figure.foro-image-excerpt-right');
@@ -760,6 +842,19 @@
 
   function cleanEditorHtml(ed){if(!ed)return '';const copy=ed.cloneNode(true);copy.querySelectorAll('.foro-block-check').forEach(el=>el.remove());copy.querySelectorAll('.is-selected,.foro-multi-selected,.is-dragging').forEach(el=>el.classList.remove('is-selected','foro-multi-selected','is-dragging'));copy.querySelectorAll('[contenteditable],[draggable],[tabindex]').forEach(el=>{el.removeAttribute('contenteditable');el.removeAttribute('draggable');el.removeAttribute('tabindex')});return copy.innerHTML}
   function extraAuthorRecords(){return [...document.querySelectorAll('#peExtraAuthors .foro-extra-author-editor')].map(card=>({name:card.querySelector('.extra-author-name').value.trim(),role:card.querySelector('.extra-author-role').value.trim(),visible:card.querySelector('.extra-author-visible').checked,html:card.querySelector('.extra-author-bio').innerHTML,photo:card.querySelector('.extra-photo-url').value.trim(),photoVisible:card.querySelector('.extra-photo-visible').checked})).filter(r=>r.name||r.role||r.html.replace(/<[^>]*>/g,'').trim()||(r.photoVisible&&r.photo))}
+  function editorAuthorProfiles(){
+    const records=[];
+    const mainName=$('#peBioName')?.value.trim()||'';
+    if(mainName)records.push({name:mainName,name_key:authorKey(mainName),role:$('#peRole')?.value.trim()||'',bio_html:cleanAuthorBioHtml($('#peBioText')?.innerHTML||''),photo_url:$('#peBioPhotoUrl')?.value.trim()||''});
+    extraAuthorRecords().forEach(r=>{if(r.name)records.push({name:r.name,name_key:authorKey(r.name),role:r.role||'',bio_html:cleanAuthorBioHtml(r.html||''),photo_url:r.photo||''})});
+    return mergeAuthorProfiles(records);
+  }
+  async function persistAuthorProfilesFromEditor(){
+    const records=editorAuthorProfiles();if(!records.length)return [];
+    const saved=await db.upsertAuthorProfiles(records);
+    authorProfiles=mergeAuthorProfiles(authorProfiles,records,saved);authorLibraryAvailable=true;authorLibraryMessage=`${authorProfiles.length} autor${authorProfiles.length===1?'':'es'} disponible${authorProfiles.length===1?'':'s'} para reutilizar.`;
+    return saved;
+  }
   function publicationAuthorNames(){
     if($('#peBylineMode')?.value==='independent')return $('#peAuthor')?.value.trim()||'';
     const names=[];const mainName=$('#peBioName')?.value.trim();
@@ -842,7 +937,9 @@
     const btn=$('#savePost');savingPost=true;btn.disabled=true;btn.textContent='Guardando…';
     try{
       const saved=await db.savePost(p);
-      toast('Publicación guardada');$('#postDialog').close();editingPost=null;
+      let authorWarning='';
+      try{await persistAuthorProfilesFromEditor()}catch(authorError){authorLibraryAvailable=false;authorWarning=' La publicación se guardó, pero no se pudo actualizar la biblioteca de autores. Ejecutá migration_v58_author_library.sql si todavía no fue aplicada.';console.warn(authorError)}
+      toast('Publicación guardada.'+authorWarning);$('#postDialog').close();editingPost=null;
       posts=posts.some(x=>x.id===saved.id)?posts.map(x=>x.id===saved.id?saved:x):[saved,...posts];
       renderPosts();renderDashboard();pushPreview();
     }catch(e){

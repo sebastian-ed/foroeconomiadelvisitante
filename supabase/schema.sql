@@ -61,6 +61,21 @@ create table if not exists public.posts (
   updated_by uuid references auth.users(id) on delete set null
 );
 
+
+-- ---------- biblioteca reutilizable de autores ----------
+create table if not exists public.author_profiles (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  name_key text not null unique,
+  role text not null default '',
+  bio_html text not null default '',
+  photo_url text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  created_by uuid references auth.users(id) on delete set null,
+  updated_by uuid references auth.users(id) on delete set null
+);
+
 -- ---------- agenda ----------
 create table if not exists public.events (
   id uuid primary key default gen_random_uuid(),
@@ -179,6 +194,8 @@ drop trigger if exists trg_site_content_updated on public.site_content;
 create trigger trg_site_content_updated before update on public.site_content for each row execute function public.set_updated_at();
 drop trigger if exists trg_posts_updated on public.posts;
 create trigger trg_posts_updated before update on public.posts for each row execute function public.set_updated_at();
+drop trigger if exists trg_author_profiles_updated on public.author_profiles;
+create trigger trg_author_profiles_updated before update on public.author_profiles for each row execute function public.set_updated_at();
 drop trigger if exists trg_events_updated on public.events;
 create trigger trg_events_updated before update on public.events for each row execute function public.set_updated_at();
 drop trigger if exists trg_inquiries_updated on public.inquiries;
@@ -245,6 +262,7 @@ grant execute on function public.unsubscribe_from_newsletter(text) to anon, auth
 alter table public.site_content enable row level security;
 alter table public.content_revisions enable row level security;
 alter table public.posts enable row level security;
+alter table public.author_profiles enable row level security;
 alter table public.events enable row level security;
 alter table public.event_registrations enable row level security;
 alter table public.inquiries enable row level security;
@@ -270,6 +288,12 @@ create policy "Public read published posts" on public.posts for select to anon,a
 using (status in ('published','scheduled') and published_at is not null and published_at <= now());
 drop policy if exists "Authenticated manage posts" on public.posts;
 create policy "Authenticated manage posts" on public.posts for all to authenticated using (true) with check (true);
+
+-- author profiles
+ drop policy if exists "Public read author profiles" on public.author_profiles;
+create policy "Public read author profiles" on public.author_profiles for select to anon,authenticated using (true);
+drop policy if exists "Authenticated manage author profiles" on public.author_profiles;
+create policy "Authenticated manage author profiles" on public.author_profiles for all to authenticated using (true) with check (true);
 
 -- events
 drop policy if exists "Public read published events" on public.events;
@@ -339,6 +363,7 @@ create policy "Authenticated delete foro media" on storage.objects for delete to
 create index if not exists posts_status_published_idx on public.posts(status,published_at desc);
 create index if not exists posts_type_idx on public.posts(type);
 create index if not exists posts_tags_gin_idx on public.posts using gin(tags);
+create index if not exists author_profiles_name_idx on public.author_profiles(name);
 create index if not exists events_status_starts_idx on public.events(status,starts_at);
 create index if not exists inquiries_status_created_idx on public.inquiries(status,created_at desc);
 create index if not exists subscribers_status_idx on public.newsletter_subscribers(status);
