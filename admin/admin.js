@@ -39,8 +39,7 @@
       const next={...raw,name,name_key:key,role:String(raw.role||'').trim(),bio_html:String(raw.bio_html||''),photo_url:String(raw.photo_url||'').trim()};
       const prev=map.get(key);
       if(!prev)map.set(key,next);
-      else if(authorProfileScore(next)>authorProfileScore(prev))map.set(key,{...prev,...next,id:prev.id||next.id});
-      else map.set(key,{...next,...prev,id:prev.id||next.id});
+      else {const [best,other]=authorProfileScore(next)>authorProfileScore(prev)?[next,prev]:[prev,next];map.set(key,{...other,...best,id:prev.id||next.id,role:best.role||other.role,bio_html:best.bio_html||other.bio_html,photo_url:best.photo_url||other.photo_url});}
     });
     return [...map.values()].sort((a,b)=>a.name.localeCompare(b.name,'es',{sensitivity:'base'}));
   }
@@ -58,10 +57,18 @@
     const recovered=[];
     list.forEach(post=>{
       const doc=new DOMParser().parseFromString(post.content_html||'','text/html');
-      [...doc.querySelectorAll('.foro-author-bio')].forEach((node,index)=>{
-        const name=node.querySelector('.foro-author-bio-name')?.textContent?.trim()||'';if(!name)return;
-        recovered.push({name,name_key:authorKey(name),role:node.querySelector('.foro-author-bio-role')?.textContent?.trim()||(index===0?String(post.author_role||'').trim():''),bio_html:node.querySelector('.foro-author-bio-text')?.innerHTML||'',photo_url:node.querySelector('.foro-author-bio-photo img')?.getAttribute('src')||''});
+      const names=String(post.author_name||'').split(/\s*·\s*|\s*;\s*/).map(x=>x.trim()).filter(Boolean);
+      const nodes=[...doc.querySelectorAll('.foro-author-bio,.foro-author-bio-extra')];
+      const explicit=new Set(nodes.map(n=>authorKey(n.querySelector('.foro-author-bio-name')?.textContent)));
+      nodes.forEach((node,index)=>{
+        const primary=!node.classList.contains('foro-author-bio-extra');
+        const remaining=names.filter(n=>!explicit.has(authorKey(n)));
+        const name=node.querySelector('.foro-author-bio-name')?.textContent?.trim()|| (remaining.length===1?remaining[0]:nodes.length===names.length&&names[index]&&!explicit.has(authorKey(names[index]))?names[index]:'');
+        if(!name)return;
+        explicit.add(authorKey(name));
+        recovered.push({name,name_key:authorKey(name),role:node.querySelector('.foro-author-bio-role')?.textContent?.trim()||(primary?String(post.author_role||'').trim():''),bio_html:cleanAuthorBioHtml(node.querySelector('.foro-author-bio-text')?.innerHTML||''),photo_url:node.querySelector('.foro-author-bio-photo img,img')?.getAttribute('src')||''});
       });
+      (doc.querySelector('.foro-byline-independent')&&nodes.length?[]:names.filter(n=>!explicit.has(authorKey(n)))).forEach(name=>recovered.push({name,role:names.length===1?post.author_role||'':'',bio_html:'',photo_url:''}));
     });
     return mergeAuthorProfiles(recovered);
   }
@@ -70,8 +77,8 @@
     authorProfiles=recovered;authorLibraryAvailable=true;authorLibraryMessage='';
     try{
       const remote=await db.listAuthorProfiles();
-      const remoteKeys=new Set((remote||[]).map(a=>authorKey(a.name_key||a.name)));
-      const missing=recovered.filter(a=>!remoteKeys.has(a.name_key));
+      
+      const missing=recovered.flatMap(a=>{const old=(remote||[]).find(r=>authorKey(r.name_key||r.name)===a.name_key);if(!old)return [a];const filled={...old,role:old.role||a.role,bio_html:old.bio_html||a.bio_html,photo_url:old.photo_url||a.photo_url};return ['role','bio_html','photo_url'].some(k=>filled[k]!==old[k])?[filled]:[];});
       let inserted=[];if(missing.length)inserted=await db.upsertAuthorProfiles(missing);
       const authoritative=new Map(mergeAuthorProfiles(recovered).map(a=>[a.name_key,a]));
       [...(remote||[]),...(inserted||[])].forEach(raw=>{const normalized=mergeAuthorProfiles([raw])[0];if(normalized)authoritative.set(normalized.name_key,normalized)});
@@ -700,7 +707,7 @@
       p.author_name=savedAuthorParts.slice(0,-legacyExtraNames.length).join(' · ');
     }
     const bioInitial=existingBio?.querySelector('.foro-author-bio-text')?.innerHTML||'';
-    const bioNameInitial=existingBio?.querySelector('.foro-author-bio-name')?.textContent?.trim()||'';
+    const bioNameInitial=existingBio?.querySelector('.foro-author-bio-name')?.textContent?.trim()||(savedAuthorParts.length===1?savedAuthorParts[0]:'');
     const bioVisible=!!existingBio&&!existingBio.classList.contains('foro-author-bio-hidden');
     const bioImageUrl=existingBio?.querySelector('.foro-author-bio-photo img')?.getAttribute('src')||'';
     const bioPhotoSide=existingBio?.classList.contains('foro-bio-photo-right')?'right':'left';
@@ -729,7 +736,7 @@
     firstContent.after(excerptPanel);
     const bioCard=document.createElement('div');
     bioCard.className='editor-card foro-bio-editor';
-    bioCard.innerHTML=`<h3>Biografía del autor · firma final</h3><p>Opcional. Se muestra al terminar el artículo; podés ocultarla sin borrar el texto.</p><label class="field check-field"><input type="checkbox" id="peBioVisible" ${bioVisible?'checked':''}><span>Mostrar biografía al final de esta publicación</span></label><label class="field"><span>Orden de esta biografía</span><select id="peBioOrder" class="foro-bio-order"></select></label><div class="foro-bio-toolbar"><button type="button" data-bio-cmd="bold" title="Negrita"><b>B</b></button><button type="button" data-bio-cmd="italic" title="Cursiva"><i>I</i></button><button type="button" data-bio-cmd="underline" title="Subrayado"><u>U</u></button><select id="peBioAlign" aria-label="Alineación"><option value="left">Izquierda</option><option value="center">Centrada</option><option value="right">Derecha</option></select><select id="peBioSize" aria-label="Tamaño"><option value="">Tamaño normal</option><option value="14">14 px</option><option value="16">16 px</option><option value="18">18 px</option><option value="20">20 px</option></select><button type="button" id="peBioClear">Eliminar texto</button></div><label for="peBioText" class="foro-bio-label">Escribí la biografía del autor</label><label class="field"><span>Nombre de esta biografía (opcional)</span><input id="peBioName" value="${esc(bioNameInitial)}" placeholder="Nombre del autor, para su ficha y firma automática"></label><div id="peBioText" class="foro-bio-input" contenteditable="true" role="textbox" aria-multiline="true" tabindex="0" aria-label="Biografía editable" data-placeholder="Breve presentación profesional del autor...">${bioInitial}</div><small>Podés seleccionar palabras para aplicar negrita, cursiva o subrayado. La previsualización se actualiza automáticamente.</small><div class="foro-bio-photo-controls"><h4>Foto del autor · opcional</h4><div class="foro-bio-photo-editor-grid"><div><label class="field check-field"><input type="checkbox" id="peBioPhotoVisible" ${bioImageUrl?'checked':''}><span>Mostrar foto en la biografía</span></label><div class="foro-featured-actions"><button type="button" class="btn ghost" id="peBioChoosePhoto">Elegir o subir foto</button><button type="button" class="btn ghost" id="peBioRemovePhoto">Quitar foto</button></div><label class="field"><span>Posición</span><select id="peBioPhotoSide"><option value="left" ${bioPhotoSide==='left'?'selected':''}>A la izquierda del texto</option><option value="right" ${bioPhotoSide==='right'?'selected':''}>A la derecha del texto</option></select></label><label class="field"><span>Tamaño</span><select id="peBioPhotoSize"><option value="normal" ${bioPhotoSize==='normal'?'selected':''}>Retrato compacto</option><option value="large" ${bioPhotoSize==='large'?'selected':''}>Retrato amplio</option></select></label></div><div><div class="foro-bio-photo-preview" id="peBioPhotoPreview"></div><small>Vista previa de la ficha; podés cambiar la foto y su disposición antes de guardar.</small></div></div><input id="peBioPhotoUrl" type="hidden" value="${esc(bioImageUrl)}"></div>`;
+    bioCard.innerHTML=`<h3>Biografía del autor · firma final</h3><p>Opcional. Se muestra al terminar el artículo; podés ocultarla sin borrar el texto.</p><label class="field check-field"><input type="checkbox" id="peBioVisible" ${bioVisible?'checked':''}><span>Mostrar biografía al final de esta publicación</span></label><label class="field"><span>Posición del autor (firma y biografía)</span><select id="peBioOrder" class="foro-bio-order"></select></label><div class="foro-bio-toolbar"><button type="button" data-bio-cmd="bold" title="Negrita"><b>B</b></button><button type="button" data-bio-cmd="italic" title="Cursiva"><i>I</i></button><button type="button" data-bio-cmd="underline" title="Subrayado"><u>U</u></button><select id="peBioAlign" aria-label="Alineación"><option value="left">Izquierda</option><option value="center">Centrada</option><option value="right">Derecha</option></select><select id="peBioSize" aria-label="Tamaño"><option value="">Tamaño normal</option><option value="14">14 px</option><option value="16">16 px</option><option value="18">18 px</option><option value="20">20 px</option></select><button type="button" id="peBioClear">Eliminar texto</button></div><label for="peBioText" class="foro-bio-label">Escribí la biografía del autor</label><label class="field"><span>Nombre de esta biografía (opcional)</span><input id="peBioName" value="${esc(bioNameInitial)}" placeholder="Nombre del autor, para su ficha y firma automática"></label><div id="peBioText" class="foro-bio-input" contenteditable="true" role="textbox" aria-multiline="true" tabindex="0" aria-label="Biografía editable" data-placeholder="Breve presentación profesional del autor...">${bioInitial}</div><small>Podés seleccionar palabras para aplicar negrita, cursiva o subrayado. La previsualización se actualiza automáticamente.</small><div class="foro-bio-photo-controls"><h4>Foto del autor · opcional</h4><div class="foro-bio-photo-editor-grid"><div><label class="field check-field"><input type="checkbox" id="peBioPhotoVisible" ${bioImageUrl?'checked':''}><span>Mostrar foto en la biografía</span></label><div class="foro-featured-actions"><button type="button" class="btn ghost" id="peBioChoosePhoto">Elegir o subir foto</button><button type="button" class="btn ghost" id="peBioRemovePhoto">Quitar foto</button></div><label class="field"><span>Posición</span><select id="peBioPhotoSide"><option value="left" ${bioPhotoSide==='left'?'selected':''}>A la izquierda del texto</option><option value="right" ${bioPhotoSide==='right'?'selected':''}>A la derecha del texto</option></select></label><label class="field"><span>Tamaño</span><select id="peBioPhotoSize"><option value="normal" ${bioPhotoSize==='normal'?'selected':''}>Retrato compacto</option><option value="large" ${bioPhotoSize==='large'?'selected':''}>Retrato amplio</option></select></label></div><div><div class="foro-bio-photo-preview" id="peBioPhotoPreview"></div><small>Vista previa de la ficha; podés cambiar la foto y su disposición antes de guardar.</small></div></div><input id="peBioPhotoUrl" type="hidden" value="${esc(bioImageUrl)}"></div>`;
     const primaryAuthorLibrary=document.createElement('div');
     primaryAuthorLibrary.className='foro-author-library-picker';
     primaryAuthorLibrary.innerHTML=`<label class="field"><span>Reutilizar autor guardado</span><select id="peBioSavedAuthor">${authorLibraryOptions(bioNameInitial)}</select></label><small class="foro-author-library-status ${authorLibraryAvailable?'':'warning'}">${esc(authorLibraryMessage||'Elegí una persona guardada para completar automáticamente nombre, biografía y fotografía.')}</small>`;
@@ -744,7 +751,8 @@
     const extraHost=additionalAuthors.querySelector('#peExtraAuthors');
     function updateAuthorOrderControls(){
       const selectors=[document.getElementById('peBioOrder'),...document.querySelectorAll('#peExtraAuthors .extra-author-order')].filter(Boolean);
-      selectors.forEach((select,i)=>{const previous=select.value;select.innerHTML=selectors.map((_,j)=>`<option value="${j+1}">${j+1}º</option>`).join('');select.value=previous&&Number(previous)<=selectors.length?previous:String(i+1);select.dataset.previousPosition=select.value;});
+      const ranked=[...selectors].sort((a,b)=>(Number(a.value)||Infinity)-(Number(b.value)||Infinity));
+      selectors.forEach(select=>{select.innerHTML=selectors.map((_,j)=>`<option value="${j+1}">${j+1}º</option>`).join('');select.value=String(ranked.indexOf(select)+1);select.dataset.previousPosition=select.value;});
     }
     function appendExtraAuthor(record={}){
       const card=document.createElement('div');card.className='foro-extra-author-editor';
@@ -781,7 +789,7 @@
       all.forEach(x=>x.dataset.previousPosition=x.value);renderLivePostPreview();
     }
     document.getElementById('peBioOrder')?.addEventListener('change',changeAuthorPosition);
-    const updateBylineMode=()=>{const independent=$('#peBylineMode').value==='independent';$('#peAuthorField').hidden=!independent;$('#peBylineHelp').textContent=independent?'La firma usa solo el texto personalizado; si queda vacío usa el nombre predeterminado del sitio.':'La firma se construye con los nombres de las fichas visibles. Si no hay nombres, usa el nombre predeterminado del sitio.';renderLivePostPreview()};
+    const updateBylineMode=()=>{const independent=$('#peBylineMode').value==='independent';$('#peAuthorField').hidden=!independent;$('#peBylineHelp').textContent=independent?'La firma usa solo el texto personalizado; si queda vacío usa el nombre predeterminado del sitio.':'La firma se construye con los nombres de las fichas visibles, según su posición. Si no hay nombres, usa el nombre predeterminado del sitio.';renderLivePostPreview()};
     $('#peBylineMode').addEventListener('change',updateBylineMode);updateBylineMode();
     extraBioNodes.forEach((el,i)=>appendExtraAuthor({
       name:el.querySelector('.foro-author-bio-name')?.textContent?.trim()||savedAuthorParts[i+1]||'',
@@ -790,9 +798,10 @@
       visible:!el.classList.contains('foro-author-bio-hidden'),
       photo:el.querySelector('.foro-author-bio-photo img')?.getAttribute('src')||'',
       photoVisible:!!el.querySelector('.foro-author-bio-photo img'),
-      order:existingBioSequence.indexOf(el)+1
+      order:i+2
     }));
     updateAuthorOrderControls();if(document.getElementById('peBioOrder')){document.getElementById('peBioOrder').value=String(primaryBioOrdinal+1);document.getElementById('peBioOrder').dataset.previousPosition=String(primaryBioOrdinal+1);}
+    document.querySelectorAll('#peExtraAuthors .extra-author-order').forEach((x,i)=>x.value=String(existingBioSequence.indexOf(extraBioNodes[i])+1));
     document.querySelectorAll('#peExtraAuthors .extra-author-order').forEach(x=>x.dataset.previousPosition=x.value);
     bioCard.querySelectorAll('[data-bio-cmd]').forEach(b=>b.addEventListener('mousedown',e=>e.preventDefault()));
     bioCard.querySelectorAll('[data-bio-cmd]').forEach(b=>b.onclick=()=>{document.getElementById('peBioText').focus();document.execCommand(b.dataset.bioCmd,false,null);renderLivePostPreview()});
@@ -841,7 +850,7 @@
   }
 
   function cleanEditorHtml(ed){if(!ed)return '';const copy=ed.cloneNode(true);copy.querySelectorAll('.foro-block-check').forEach(el=>el.remove());copy.querySelectorAll('.is-selected,.foro-multi-selected,.is-dragging').forEach(el=>el.classList.remove('is-selected','foro-multi-selected','is-dragging'));copy.querySelectorAll('[contenteditable],[draggable],[tabindex]').forEach(el=>{el.removeAttribute('contenteditable');el.removeAttribute('draggable');el.removeAttribute('tabindex')});return copy.innerHTML}
-  function extraAuthorRecords(){return [...document.querySelectorAll('#peExtraAuthors .foro-extra-author-editor')].map(card=>({name:card.querySelector('.extra-author-name').value.trim(),role:card.querySelector('.extra-author-role').value.trim(),visible:card.querySelector('.extra-author-visible').checked,html:card.querySelector('.extra-author-bio').innerHTML,photo:card.querySelector('.extra-photo-url').value.trim(),photoVisible:card.querySelector('.extra-photo-visible').checked})).filter(r=>r.name||r.role||r.html.replace(/<[^>]*>/g,'').trim()||(r.photoVisible&&r.photo))}
+  function extraAuthorRecords(){return [...document.querySelectorAll('#peExtraAuthors .foro-extra-author-editor')].map(card=>({order:Number(card.querySelector('.extra-author-order').value),name:card.querySelector('.extra-author-name').value.trim(),role:card.querySelector('.extra-author-role').value.trim(),visible:card.querySelector('.extra-author-visible').checked,html:card.querySelector('.extra-author-bio').innerHTML,photo:card.querySelector('.extra-photo-url').value.trim(),photoVisible:card.querySelector('.extra-photo-visible').checked})).filter(r=>r.name||r.role||r.html.replace(/<[^>]*>/g,'').trim()||(r.photoVisible&&r.photo))}
   function editorAuthorProfiles(){
     const records=[];
     const mainName=$('#peBioName')?.value.trim()||'';
@@ -851,16 +860,16 @@
   }
   async function persistAuthorProfilesFromEditor(){
     const records=editorAuthorProfiles();if(!records.length)return [];
-    const saved=await db.upsertAuthorProfiles(records);
+    const saved=await db.upsertAuthorProfiles(records.map(r=>{const old=authorProfiles.find(a=>a.name_key===r.name_key);return {...r,role:r.role||old?.role||'',bio_html:r.bio_html||old?.bio_html||'',photo_url:r.photo_url||old?.photo_url||''};}));
     authorProfiles=mergeAuthorProfiles(authorProfiles,records,saved);authorLibraryAvailable=true;authorLibraryMessage=`${authorProfiles.length} autor${authorProfiles.length===1?'':'es'} disponible${authorProfiles.length===1?'':'s'} para reutilizar.`;
     return saved;
   }
   function publicationAuthorNames(){
     if($('#peBylineMode')?.value==='independent')return $('#peAuthor')?.value.trim()||'';
     const names=[];const mainName=$('#peBioName')?.value.trim();
-    if($('#peBioVisible')?.checked && mainName)names.push(mainName);
-    extraAuthorRecords().forEach(r=>{if(r.visible&&r.name)names.push(r.name)});
-    return names.join(' · ');
+    if($('#peBioVisible')?.checked && mainName)names.push({name:mainName,order:Number($('#peBioOrder')?.value)||1});
+    extraAuthorRecords().forEach(r=>{if(r.visible&&r.name)names.push(r)});
+    return names.sort((a,b)=>a.order-b.order).map(r=>r.name).join(' · ');
   }
   function extraAuthorHtml(){return extraAuthorRecords().map(r=>{
     const safeHtml=document.createElement('div');safeHtml.innerHTML=r.html;safeHtml.querySelectorAll('script,style,iframe,object,form').forEach(el=>el.remove());safeHtml.querySelectorAll('*').forEach(el=>[...el.attributes].forEach(a=>{if(/^on/i.test(a.name))el.removeAttribute(a.name)}));
@@ -869,7 +878,7 @@
   }).join('')}
   function authorBioHtml(){
     const ed=$('#peBioText');if(!ed)return '';
-    const text=(ed.textContent||'').trim();if(!text && !($('#peBioPhotoVisible')?.checked && ($('#peBioPhotoUrl')?.value||'').trim()))return '';
+    const text=(ed.textContent||'').trim();if(!text && !$('#peBioName')?.value.trim() && !($('#peBioPhotoVisible')?.checked && ($('#peBioPhotoUrl')?.value||'').trim()))return '';
     const clean=ed.cloneNode(true);clean.querySelectorAll('script,iframe,object,style').forEach(n=>n.remove());
     const align=['center','right'].includes(ed.style.textAlign)?'text-align:'+ed.style.textAlign+';':'';
     const size=/^(14|16|18|20)px$/.test(ed.style.fontSize)?'font-size:'+ed.style.fontSize+';':'';
@@ -884,7 +893,7 @@
     const extras=[...wrapper.children];
     const ordered=[];
     if(main)ordered.push({html:main,priority:Number(document.getElementById('peBioOrder')?.value)||1,index:0});
-    extras.forEach((node,i)=>{const select=document.querySelectorAll('#peExtraAuthors .extra-author-order')[i];ordered.push({html:node.outerHTML,priority:Number(select?.value)||i+2,index:i+1})});
+    extras.forEach((node,i)=>{const record=extraAuthorRecords()[i];ordered.push({html:node.outerHTML,priority:record?.order||i+2,index:i+1})});
     return ordered.sort((a,b)=>a.priority-b.priority||a.index-b.index).map(x=>x.html).join('');
   }
   function bylineVisibilityHtml(){return ($('#peShowByline')?.checked?'':'<div class="foro-byline-hidden" aria-hidden="true"></div>')+($('#peBylineMode')?.value==='independent'?'<div class="foro-byline-independent" aria-hidden="true"></div>':'<div class="foro-byline-dependent" aria-hidden="true"></div>')}
