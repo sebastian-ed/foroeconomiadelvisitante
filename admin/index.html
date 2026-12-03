@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="admin.css?v=55">
+  <link rel="stylesheet" href="admin.css?v=60">
 </head>
 <body>
   <div class="admin-shell" id="adminShell">
@@ -93,7 +93,7 @@
         <section class="view" data-view-panel="newsletter">
           <div class="toolbar"><div><span class="kicker">COMUNIDAD</span><h2>Newsletter</h2><p>Gestioná suscriptores, prepará campañas y enviálas mediante la función de Supabase + proveedor de email.</p></div><button class="btn primary" id="newCampaign">+ Nueva campaña</button></div>
           <div class="newsletter-stats" id="newsletterStats"></div>
-          <div class="dashboard-grid"><article class="panel"><header><div><small>CAMPAÑAS</small><h3>Historial y borradores</h3></div></header><div id="campaignList"></div></article><article class="panel"><header><div><small>BASE</small><h3>Suscriptores</h3></div></header><div id="subscriberList"></div></article></div>
+          <div class="dashboard-grid"><article class="panel"><header><div><small>CAMPAÑAS</small><h3>Historial y borradores</h3></div></header><div id="campaignList"></div></article><article class="panel"><header><div><small>BASE</small><h3>Suscriptores</h3></div></header><div class="nl-export-tools"><div class="nl-tools"><button type="button" class="btn ghost" id="nlExport" disabled>Descargar Excel (.xlsx)</button><button type="button" class="btn primary" id="nlCopyActive" disabled>Copiar correos activos</button><button type="button" class="btn ghost" id="nlCopyAll" disabled>Copiar todos los correos</button></div><small>Excel: todos los registros y su estado. Para envíos, usá solo activos y pegá en CCO.</small></div><div id="subscriberList"></div></article></div>
         </section>
 
         <section class="view" data-view-panel="design">
@@ -152,6 +152,7 @@
   <script src="../js/content.js?v=38"></script>
   <script src="../js/db.js?v=59"></script>
   <script src="document-import.js?v=33"></script>
-  <script src="admin.js?v=59"></script>
+  <script src="newsletter-export.js?v=60"></script>
+  <script src="admin.js?v=60"></script>
 </body>
 </html>

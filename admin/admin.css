@@ -288,3 +288,5 @@ dialog.foro-nested-dialog .foro-media-picker-dialog{max-height:min(90dvh,900px);
 .foro-author-library-picker select{width:100%;min-height:42px;background:#fff;border-color:#9ebdce;font-weight:600;color:#082f4f}
 .foro-author-library-status{display:block;margin-top:8px;color:#49677a;line-height:1.45}
 .foro-author-library-status.warning{color:#8a4b08;background:#fff5df;border:1px solid #efd19d;border-radius:6px;padding:8px 10px}
+
+.nl-export-tools{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid #dce3e8}.nl-export-tools small{line-height:1.4}.nl-export-tools .btn{white-space:normal}.nl-export-tools .btn:disabled{opacity:.5;cursor:not-allowed}
