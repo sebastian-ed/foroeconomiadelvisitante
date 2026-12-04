@@ -1,3 +1,4 @@
+begin;
 -- ================================================================
 -- MIGRACIÓN V61 · Vistas privadas de publicaciones para aprobación
 -- Ejecutar una sola vez en Supabase > SQL Editor.
@@ -9,7 +10,8 @@
 -- - El token se guarda únicamente como SHA-256; no queda en texto plano.
 -- ================================================================
 
-create extension if not exists pgcrypto;
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 
 create table if not exists public.post_preview_links (
   id uuid primary key default gen_random_uuid(),
@@ -32,7 +34,7 @@ alter table public.post_preview_links enable row level security;
 
 -- Nadie lee/escribe esta tabla directamente desde el navegador.
 -- Todo pasa por funciones acotadas SECURITY DEFINER.
-revoke all on table public.post_preview_links from anon, authenticated;
+revoke all on table public.post_preview_links from public, anon, authenticated;
 
 create or replace function public.create_post_preview_link(
   p_post_id uuid,
@@ -41,7 +43,7 @@ create or replace function public.create_post_preview_link(
 returns table(token text, expires_at timestamptz)
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, extensions, public, pg_temp
 as $$
 declare
   v_role text;
@@ -54,21 +56,22 @@ begin
     raise exception 'Authentication required';
   end if;
 
-  select role into v_role
-  from public.cms_profiles
-  where user_id = auth.uid();
+  select cp.role into v_role
+  from public.cms_profiles as cp
+  where cp.user_id = auth.uid();
 
-  select created_by into v_owner
-  from public.posts
-  where id = p_post_id;
+  select p.created_by into v_owner
+  from public.posts as p
+  where p.id = p_post_id
+  for update;
 
   if not found then
     raise exception 'Post not found';
   end if;
 
-  if not (
+  if not coalesce(
     v_role in ('admin','editor')
-    or (v_role = 'author' and v_owner = auth.uid())
+    or (v_role = 'author' and v_owner = auth.uid()), false
   ) then
     raise exception 'Not authorized';
   end if;
@@ -79,11 +82,11 @@ begin
   v_token := encode(gen_random_bytes(32), 'hex');
 
   -- Un único enlace activo por publicación: generar uno nuevo invalida el anterior.
-  update public.post_preview_links
+  update public.post_preview_links as l
      set revoked_at = now()
-   where post_id = p_post_id
-     and revoked_at is null
-     and expires_at > now();
+   where l.post_id = p_post_id
+     and l.revoked_at is null
+     and l.expires_at > now();
 
   insert into public.post_preview_links(post_id, token_hash, expires_at, created_by)
   values (
@@ -101,7 +104,7 @@ create or replace function public.revoke_post_preview_links(p_post_id uuid)
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, extensions, public, pg_temp
 as $$
 declare
   v_role text;
@@ -111,29 +114,30 @@ begin
     raise exception 'Authentication required';
   end if;
 
-  select role into v_role
-  from public.cms_profiles
-  where user_id = auth.uid();
+  select cp.role into v_role
+  from public.cms_profiles as cp
+  where cp.user_id = auth.uid();
 
-  select created_by into v_owner
-  from public.posts
-  where id = p_post_id;
+  select p.created_by into v_owner
+  from public.posts as p
+  where p.id = p_post_id
+  for update;
 
   if not found then
     raise exception 'Post not found';
   end if;
 
-  if not (
+  if not coalesce(
     v_role in ('admin','editor')
-    or (v_role = 'author' and v_owner = auth.uid())
+    or (v_role = 'author' and v_owner = auth.uid()), false
   ) then
     raise exception 'Not authorized';
   end if;
 
-  update public.post_preview_links
-     set revoked_at = coalesce(revoked_at, now())
-   where post_id = p_post_id
-     and revoked_at is null;
+  update public.post_preview_links as l
+     set revoked_at = coalesce(l.revoked_at, now())
+   where l.post_id = p_post_id
+     and l.revoked_at is null;
 
   return true;
 end;
@@ -143,7 +147,7 @@ create or replace function public.get_post_preview(p_token text)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, extensions, public, pg_temp
 as $$
 declare
   v_hash text;
@@ -157,13 +161,14 @@ begin
 
   v_hash := encode(digest(trim(p_token), 'sha256'), 'hex');
 
-  select id, post_id
+  select l.id, l.post_id
     into v_link_id, v_post_id
-  from public.post_preview_links
-  where token_hash = v_hash
-    and revoked_at is null
-    and expires_at > now()
-  limit 1;
+  from public.post_preview_links as l
+  where l.token_hash = v_hash
+    and l.revoked_at is null
+    and l.expires_at > now()
+  limit 1
+  for update;
 
   if v_link_id is null then
     return null;
@@ -178,19 +183,34 @@ begin
     return null;
   end if;
 
-  update public.post_preview_links
+  update public.post_preview_links as l
      set last_accessed_at = now(),
-         access_count = access_count + 1
-   where id = v_link_id;
+         access_count = l.access_count + 1
+   where l.id = v_link_id;
 
   return v_result;
 end;
 $$;
 
-revoke all on function public.create_post_preview_link(uuid,integer) from public;
-revoke all on function public.revoke_post_preview_links(uuid) from public;
-revoke all on function public.get_post_preview(text) from public;
+revoke all on function public.create_post_preview_link(uuid,integer) from public, anon, authenticated;
+revoke all on function public.revoke_post_preview_links(uuid) from public, anon, authenticated;
+revoke all on function public.get_post_preview(text) from public, anon, authenticated;
 
 grant execute on function public.create_post_preview_link(uuid,integer) to authenticated;
 grant execute on function public.revoke_post_preview_links(uuid) to authenticated;
 grant execute on function public.get_post_preview(text) to anon, authenticated;
+
+-- Usar el esquema real de pgcrypto (puede variar según la instalación).
+do $$
+declare v_schema text;
+begin
+  select n.nspname into strict v_schema from pg_catalog.pg_extension e
+  join pg_catalog.pg_namespace n on n.oid = e.extnamespace
+  where e.extname = 'pgcrypto';
+  execute format('alter function public.create_post_preview_link(uuid, integer) set search_path = pg_catalog, %I, pg_temp', v_schema);
+  execute format('alter function public.get_post_preview(text) set search_path = pg_catalog, %I, pg_temp', v_schema);
+end $$;
+alter function public.revoke_post_preview_links(uuid) set search_path = pg_catalog, pg_temp;
+
+notify pgrst, 'reload schema';
+commit;
