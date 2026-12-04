@@ -485,11 +485,50 @@
     const q=($('#postSearch')?.value||'').toLowerCase();
     const filter=$('#postStatusFilter')?.value||'';
     const list=posts.filter(p=>(!q||[p.title,p.category,p.author_name,p.slug].join(' ').toLowerCase().includes(q))&&(!filter||effectiveStatus(p)===filter));
-    const rows=list.map(p=>`<div class="table-row"><div class="table-title"><strong>${esc(p.title)}</strong><small>/${esc(p.slug)}</small></div><div class="table-cell">${esc(postTypes[p.type]||p.type)}</div><div><span class="badge ${effectiveStatus(p)}">${effectiveStatus(p)==='published'?'Publicado':effectiveStatus(p)==='scheduled'?'Programado':effectiveStatus(p)==='archived'?'Archivado':'Borrador'}</span></div><div class="table-cell">${esc(fmtDate(p.published_at))}</div><div class="table-actions"><button class="icon-btn" data-post-edit="${p.id}">✎</button><button class="icon-btn danger" data-post-delete="${p.id}">×</button></div></div>`).join('');
+    const rows=list.map(p=>`<div class="table-row"><div class="table-title"><strong>${esc(p.title)}</strong><small>/${esc(p.slug)}</small></div><div class="table-cell">${esc(postTypes[p.type]||p.type)}</div><div><span class="badge ${effectiveStatus(p)}">${effectiveStatus(p)==='published'?'Publicado':effectiveStatus(p)==='scheduled'?'Programado':effectiveStatus(p)==='archived'?'Archivado':'Borrador'}</span></div><div class="table-cell">${esc(fmtDate(p.published_at))}</div><div class="table-actions"><button class="icon-btn review-btn" data-post-review="${p.id}" title="Crear enlace privado de revisión" aria-label="Crear enlace privado de revisión">Revisión</button><button class="icon-btn" data-post-edit="${p.id}" title="Editar" aria-label="Editar">✎</button><button class="icon-btn danger" data-post-delete="${p.id}" title="Eliminar" aria-label="Eliminar">×</button></div></div>`).join('');
     $('#postList').innerHTML=`<div class="table-row header"><div>Título</div><div>Tipo</div><div>Estado</div><div>Fecha</div><div></div></div>${rows || '<div class="empty-admin">No hay publicaciones en este filtro.</div>'}`;
+    $$('[data-post-review]').forEach(b=>b.onclick=()=>createPrivatePreview(posts.find(p=>p.id===b.dataset.postReview)));
     $$('[data-post-edit]').forEach(b=>b.onclick=()=>openPost(posts.find(p=>p.id===b.dataset.postEdit)));
     $$('[data-post-delete]').forEach(b=>b.onclick=async()=>{const post=posts.find(x=>x.id===b.dataset.postDelete);if(!post||!confirm(`¿Eliminar “${post.title}”?`))return;try{await db.deletePost(post.id);toast('Publicación eliminada');loadPosts()}catch(e){toast(e.message)}});
   }
+
+  let previewLinkPostId=null;
+  async function createPrivatePreview(post){
+    if(!post?.id)return;
+    const dialog=$('#previewLinkDialog'),urlField=$('#previewLinkUrl'),status=$('#previewLinkStatus'),expiry=$('#previewLinkExpiry');
+    previewLinkPostId=post.id;
+    urlField.value='Generando enlace…';status.textContent='';expiry.textContent='';
+    dialog.showModal();
+    try{
+      const result=await db.createPostPreviewLink(post.id,168);
+      const url=new URL('../articulo.html',location.href);
+      url.searchParams.set('slug',post.slug);
+      url.searchParams.set('preview',result.token);
+      urlField.value=url.href;
+      const d=result.expires_at?new Date(result.expires_at):null;
+      expiry.textContent=d&&!Number.isNaN(d.getTime())?'Válido hasta '+new Intl.DateTimeFormat('es-AR',{dateStyle:'long',timeStyle:'short'}).format(d)+'.':'Válido durante 7 días.';
+      status.textContent='Enlace listo. La publicación sigue en estado '+(effectiveStatus(post)==='published'?'publicado':'no publicado')+'.';
+    }catch(e){
+      urlField.value='';
+      status.textContent='No se pudo generar el enlace. Verificá que migration_v61_private_previews.sql esté ejecutada en Supabase. '+(e.message||'');
+    }
+  }
+
+  async function copyPrivatePreview(){
+    const field=$('#previewLinkUrl'),status=$('#previewLinkStatus');
+    if(!field?.value||!/^https?:\/\//i.test(field.value))return;
+    try{await navigator.clipboard.writeText(field.value);status.textContent='Enlace copiado.'}
+    catch{field.focus();field.select();document.execCommand('copy');status.textContent='Enlace copiado.'}
+  }
+
+  $('#copyPreviewLink')?.addEventListener('click',copyPrivatePreview);
+  $('#openPreviewLink')?.addEventListener('click',()=>{const url=$('#previewLinkUrl')?.value;if(/^https?:\/\//i.test(url||''))window.open(url,'_blank','noopener,noreferrer')});
+  $('#revokePreviewLink')?.addEventListener('click',async()=>{
+    if(!previewLinkPostId||!confirm('¿Invalidar este enlace privado? La persona dejará de poder abrirlo.'))return;
+    const status=$('#previewLinkStatus');
+    try{await db.revokePostPreviewLinks(previewLinkPostId);$('#previewLinkUrl').value='';$('#previewLinkExpiry').textContent='';status.textContent='Enlace invalidado.'}
+    catch(e){status.textContent='No se pudo invalidar: '+(e.message||e)}
+  });
 
   function renderResourcesAdmin(){
     const list=posts.filter(p=>p.type==='resource');

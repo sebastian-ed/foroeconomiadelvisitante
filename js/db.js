@@ -75,6 +75,34 @@
       return data || null;
     },
 
+    async getPostPreview(token) {
+      if (!client) return null;
+      const safeToken = String(token || '').trim();
+      if (!safeToken) return null;
+      const { data, error } = await client.rpc('get_post_preview',{ p_token:safeToken });
+      if (error) throw error;
+      return data || null;
+    },
+
+    async createPostPreviewLink(postId, expiresHours = 168) {
+      if (!client) throw new Error('Supabase no está configurado');
+      const { data, error } = await client.rpc('create_post_preview_link',{
+        p_post_id:postId,
+        p_expires_hours:expiresHours
+      });
+      if (error) throw error;
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row?.token) throw new Error('No se pudo generar el enlace privado');
+      return row;
+    },
+
+    async revokePostPreviewLinks(postId) {
+      if (!client) throw new Error('Supabase no está configurado');
+      const { data, error } = await client.rpc('revoke_post_preview_links',{ p_post_id:postId });
+      if (error) throw error;
+      return data === true;
+    },
+
     async savePost(post) {
       if (!client) throw new Error('Supabase no está configurado');
       const userId = await currentUserId();

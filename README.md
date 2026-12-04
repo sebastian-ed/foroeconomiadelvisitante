@@ -25,6 +25,7 @@ La arquitectura toma como referencia funcional el proyecto provisto por el usuar
 
 ### CMS `/admin/`
 
+- Enlaces privados de revisión para compartir borradores con aprobadores externos, sin acceso al CMS.
 - Autenticación con Supabase Auth.
 - **Editor visual en vivo** sobre la propia web: edición directa de textos en contexto, con preview Desktop / Tablet / Mobile.
 - Constructor de portada: reordenar por drag & drop, editar, duplicar, mostrar/ocultar, eliminar y agregar bloques.

@@ -4,10 +4,13 @@
   let state = structuredClone(defaults);
   let posts = structuredClone(window.FORO_STARTER_POSTS || []);
   let events = [];
+  let privatePreviewPost = null;
   const qs = new URLSearchParams(location.search);
   const previewMode = qs.has('cms_live_preview') || qs.has('cms_inline_edit');
   const inlineMode = qs.has('cms_inline_edit');
   const page = document.body.dataset.page || 'home';
+  const privatePreviewToken = page==='post' ? String(qs.get('preview')||'').trim() : '';
+  const privatePreviewMode = !!privatePreviewToken;
 
   const $ = (s, r=document) => r.querySelector(s);
   const $$ = (s, r=document) => [...r.querySelectorAll(s)];
@@ -176,6 +179,8 @@
 
 
   function setupAnalytics() {
+    // Una revisión privada no debe contaminar Analytics ni enviar el token a terceros.
+    if (privatePreviewMode) return;
     const id = (state.site?.analytics?.gtagId || '').trim();
     if (!id || document.querySelector('[data-foro-analytics]')) return;
     const s = document.createElement('script');
@@ -578,11 +583,21 @@
     node.content='noindex,follow';
   }
 
+  function protectPrivatePreview() {
+    let robots=document.querySelector('meta[name="robots"]');
+    if(!robots){robots=document.createElement('meta');robots.name='robots';document.head.appendChild(robots)}
+    robots.content='noindex,nofollow,noarchive,nosnippet,noimageindex';
+    let referrer=document.querySelector('meta[name="referrer"]');
+    if(!referrer){referrer=document.createElement('meta');referrer.name='referrer';document.head.appendChild(referrer)}
+    referrer.content='no-referrer';
+  }
+
   function renderPostPage() {
     const slug=qs.get('slug')||'';
-    let p=posts.find(x=>x.slug===slug);
+    let p=privatePreviewMode ? privatePreviewPost : posts.find(x=>x.slug===slug);
     if (!p) { setMissingPageNoindex(); $('#main').innerHTML=notFound('Publicación no encontrada'); return; }
-    applySeo({title:p.seo_title||`${p.title} — ${state.site.shortName}`,description:p.seo_description||p.excerpt,image:p.featured_image||state.site.seo?.image,schema:{'@context':'https://schema.org','@type':'Article',headline:p.title,description:p.seo_description||p.excerpt||'',inLanguage:'es-AR',mainEntityOfPage:new URL(`articulo.html?slug=${encodeURIComponent(p.slug)}`,location.href).href,datePublished:p.published_at||undefined,dateModified:p.updated_at||p.published_at||undefined,author:{'@type':'Person',name:p.author_name||state.site.shortName},publisher:{'@type':'Organization',name:state.site.name,url:location.origin},...(p.featured_image?{image:[new URL(p.featured_image,location.href).href]}:{})}});
+    applySeo({title:p.seo_title||`${p.title} — ${state.site.shortName}`,description:p.seo_description||p.excerpt,image:p.featured_image||state.site.seo?.image,schema:privatePreviewMode?null:{'@context':'https://schema.org','@type':'Article',headline:p.title,description:p.seo_description||p.excerpt||'',inLanguage:'es-AR',mainEntityOfPage:new URL(`articulo.html?slug=${encodeURIComponent(p.slug)}`,location.href).href,datePublished:p.published_at||undefined,dateModified:p.updated_at||p.published_at||undefined,author:{'@type':'Person',name:p.author_name||state.site.shortName},publisher:{'@type':'Organization',name:state.site.name,url:location.origin},...(p.featured_image?{image:[new URL(p.featured_image,location.href).href]}:{})}});
+    if(privatePreviewMode) protectPrivatePreview();
     const refs = Array.isArray(p.references) ? p.references : [];
     const showPublicByline=!new DOMParser().parseFromString(p.content_html||'','text/html').querySelector('.foro-byline-hidden');
     $('#main').innerHTML = `<article class="article-page"><header class="article-header"><div class="shell article-head-grid"><div><div class="article-kicker"><span>${esc(typeNames[p.type]||p.category||'Publicación')}</span><time>${esc(fmtDate(p.published_at,true))}</time></div><h1>${esc(p.title)}</h1>${showPublicByline?`<div class="article-byline">Escrito por: <strong>${esc(p.author_name||state.site.shortName).replaceAll(' · ', ', ')}</strong>${p.author_role?`<span> · ${esc(p.author_role)}</span>`:''}</div>`:''}<div class="article-excerpt excerpt-paragraphs">${excerptParagraphs(p.excerpt)}</div></div></div></header><div class="shell article-layout"><aside><span>CONTENIDO</span><a href="#articulo">Artículo</a>${refs.length?'<a href="#fuentes">Fuentes</a>':''}<a href="participa.html">Enviar un aporte</a></aside><div class="article-body" id="articulo">${sanitizeRichHtml(p.content_html||'')}${refs.length?`<div class="references" id="fuentes"><h2>Fuentes y referencias</h2><ol>${refs.map(r=>`<li>${esc(r)}</li>`).join('')}</ol></div>`:''}</div></div></article>`;
@@ -794,10 +809,16 @@
   async function boot() {
     try {
       if (db.configured) {
-        const [remote,remotePosts,remoteEvents] = await Promise.all([previewMode?Promise.resolve(null):db.loadSiteContent(),db.listPosts({limit:250}),db.listEvents({limit:250})]);
+        const [remote,remotePosts,remoteEvents,remotePrivatePreview] = await Promise.all([
+          previewMode?Promise.resolve(null):db.loadSiteContent(),
+          db.listPosts({limit:250}),
+          db.listEvents({limit:250}),
+          privatePreviewMode?db.getPostPreview(privatePreviewToken):Promise.resolve(null)
+        ]);
         if (remote && !previewMode) state=window.FORO_UPGRADE_CONTENT_V38(migrateLegacyPalette(mergeDeep(structuredClone(defaults),remote)));
         if (Array.isArray(remotePosts)) posts=remotePosts;
         if (Array.isArray(remoteEvents)) events=remoteEvents;
+        if (remotePrivatePreview && typeof remotePrivatePreview==='object') privatePreviewPost=remotePrivatePreview;
       }
     } catch(err) { console.warn('Se usan contenidos locales por falla de conexión:',err); }
     renderCurrentPage();
